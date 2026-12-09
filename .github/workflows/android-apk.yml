@@ -1,0 +1,78 @@
+
+name: Build Kao Library APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'kao_library_android_v*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ZIP: kao_library_android_v70_proje.zip
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Extract Android project ZIP
+        run: |
+          test -f "$PROJECT_ZIP" || { echo "Missing $PROJECT_ZIP in repository root"; exit 1; }
+          mkdir project
+          unzip -q "$PROJECT_ZIP" -d project
+          test -f project/KaoLibraryAndroid/package.json
+          test -f project/KaoLibraryAndroid/www/index.html
+
+      - name: Install Capacitor dependencies and generate Android project
+        working-directory: project/KaoLibraryAndroid
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Add Android notification permissions
+        working-directory: project/KaoLibraryAndroid
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text(encoding='utf-8')
+          permission = '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />'
+          if permission not in s:
+              s = s.replace('<application', permission + '\n    <application', 1)
+              p.write_text(s, encoding='utf-8')
+          PY
+
+      - name: Build debug APK
+        working-directory: project/KaoLibraryAndroid/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KaoLibrary-debug-APK
+          path: project/KaoLibraryAndroid/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
